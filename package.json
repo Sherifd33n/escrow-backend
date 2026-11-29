@@ -5,7 +5,7 @@
   "main": "server.js",
   "type": "module",
   "scripts": {
-    "dev": "node --watch --watch-path=src --watch-path=server.js server.js",
+    "dev": "node --watch --watch-path=src --watch-path=server.js --watch-path=.env server.js",
     "start": "node server.js"
   },
   "dependencies": {

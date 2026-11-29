@@ -10,7 +10,7 @@ const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const ROOT_UPLOADS_DIR = path.resolve(path.join(__dirname, "../../../uploads"));
 const BACKEND_UPLOADS_DIR = path.resolve(path.join(__dirname, "../../uploads"));
 
-// Protect all files with authentication
+// Authenticated file routes
 router.use(authMiddleware);
 
 /**
