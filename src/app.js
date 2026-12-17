@@ -19,6 +19,7 @@ import bankAccountsRoutes from "./routes/bankAccounts.js";
 import withdrawalsRoutes from "./routes/withdrawals.js";
 import v1EscrowsRoutes from "./routes/v1/escrows.js";
 import apiKeysRoutes from "./routes/apiKeys.js";
+import contactRoutes from "./routes/contact.js";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const app = express();
@@ -98,6 +99,7 @@ app.use("/api/withdrawals", withdrawalsRoutes);
 // B2B Developer Platform & v1 Escrow API
 app.use("/api/developer/keys", apiKeysRoutes);
 app.use("/api/v1/escrows", v1EscrowsRoutes);
+app.use("/api/contact", contactRoutes);
 
 // Root check
 app.get("/", (req, res) => {
