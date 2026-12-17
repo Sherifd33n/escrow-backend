@@ -8,7 +8,7 @@ import crypto from "crypto";
  * Process a successful incoming payment atomically & idempotently.
  * Shared by GET /api/payments/verify/:reference and POST /api/payments/webhook/paystack.
  */
-export async function processSuccessfulPayment({ reference, providerData = null, passedConn = null }) {
+export async function processSuccessfulPayment({ reference, providerData = null, authoritativeVerified = false, passedConn = null }) {
   const ownConnection = !passedConn;
   const conn = passedConn || (await db.getPool().getConnection());
 
@@ -47,8 +47,8 @@ export async function processSuccessfulPayment({ reference, providerData = null,
     }
 
 
-    // 3. Fetch latest data from Paystack if providerData not supplied
-    let pData = providerData;
+    // 3. Always fetch authoritative data from Paystack API unless caller already verified it (WH-003 / FIN-002)
+    let pData = authoritativeVerified ? providerData : null;
     if (!pData) {
       pData = await paystackService.verifyTransaction(reference);
     }

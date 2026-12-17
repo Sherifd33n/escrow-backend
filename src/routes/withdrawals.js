@@ -6,6 +6,8 @@ import paystackService from "../services/paystackService.js";
 import withdrawalService from "../services/withdrawalService.js";
 import { getAvailableBalance } from "../services/walletService.js";
 import { getUsdToNgnRate } from "../services/exchangeRateService.js";
+import { requireStepUpMfa } from "../services/security/totpService.js";
+import { apiLimiter } from "../middleware/rateLimiter.js";
 
 const router = express.Router();
 
@@ -14,8 +16,19 @@ router.use(authMiddleware);
 // ======================================================
 // REQUEST BANK WITHDRAWAL
 // ======================================================
-router.post("/", async (req, res, next) => {
+router.post("/", apiLimiter, requireStepUpMfa, async (req, res, next) => {
   const { amount, bankAccountId } = req.body;
+
+  // Enforce open Compliance/EDD holds (§20.1 #11, SET-002)
+  const openHolds = await db
+    .query("SELECT id, case_type FROM compliance_cases WHERE user_id = ? AND status = 'open' LIMIT 1", [req.user.id])
+    .catch(() => []);
+  if (openHolds.length > 0) {
+    return res.status(403).json({
+      error: "Withdrawals are temporarily paused due to an active compliance review on your account.",
+      code: "COMPLIANCE_HOLD_ACTIVE",
+    });
+  }
 
   const withdrawAmountUSD = parseFloat(amount);
   if (isNaN(withdrawAmountUSD) || withdrawAmountUSD <= 0) {

@@ -1,8 +1,16 @@
 import express from "express";
-import bcrypt from "bcryptjs";
 import jwt from "jsonwebtoken";
 import crypto from "crypto";
 import db from "../config/db.js";
+import {
+  hashPassword,
+  verifyPassword,
+  needsPasswordUpgrade,
+} from "../services/security/passwordService.js";
+import {
+  issueRefreshToken,
+  rotateRefreshToken,
+} from "../services/security/refreshTokenService.js";
 import authMiddleware from "../middleware/auth.js";
 import { sendOTPEmail, sendPasswordResetLink } from "../utils/mailer.js";
 import { notify } from "../services/notificationService.js";
@@ -73,9 +81,8 @@ router.post("/signup", authLimiter, async (req, res, next) => {
         .json({ error: "An account with this email already exists." });
     }
 
-    // Hash password
-    const salt = await bcrypt.genSalt(10);
-    const passwordHash = await bcrypt.hash(password, salt);
+    // Hash password (Argon2id)
+    const passwordHash = await hashPassword(password);
 
     // Start transaction for user creation & wallet creation
     const conn = await db.getPool().getConnection();
@@ -187,10 +194,22 @@ router.post("/login", authLimiter, async (req, res, next) => {
       });
     }
 
-    // Check password
-    const isMatch = await bcrypt.compare(password, user.password_hash);
+    // Check password (Argon2id + legacy bcrypt compatibility)
+    const isMatch = await verifyPassword(password, user.password_hash);
     if (!isMatch) {
       return res.status(401).json({ error: "Invalid credentials." });
+    }
+
+    // Transparently upgrade legacy bcrypt hash to Argon2id on successful login
+    if (needsPasswordUpgrade(user.password_hash)) {
+      hashPassword(password)
+        .then((upgradedHash) =>
+          db.query("UPDATE users SET password_hash = ? WHERE id = ?", [
+            upgradedHash,
+            user.id,
+          ]),
+        )
+        .catch((err) => console.error("[Auth] Argon2id upgrade skipped:", err.message));
     }
 
     // Check verification status
@@ -296,7 +315,7 @@ router.post("/login", authLimiter, async (req, res, next) => {
       console.error("Failed to trigger Security Alert notification:", err),
     );
 
-    // Generate JWT token including `jti` claim
+    // Generate JWT token including `jti` claim + rotating refresh token (§24.1)
     const token = jwt.sign(
       { id: user.id, role: user.role, jti: tokenJti },
       process.env.JWT_SECRET,
@@ -305,8 +324,17 @@ router.post("/login", authLimiter, async (req, res, next) => {
       },
     );
 
+    let refreshToken = null;
+    try {
+      const issued = await issueRefreshToken(user.id);
+      refreshToken = issued.rawToken;
+    } catch (rtErr) {
+      console.warn("[Auth] Refresh token issue warning:", rtErr.message);
+    }
+
     res.json({
       token,
+      ...(refreshToken ? { refreshToken } : {}),
       user: {
         id: user.id,
         name: user.name,
@@ -747,9 +775,8 @@ router.post("/reset-password", authLimiter, async (req, res, next) => {
     const otp = otps[0];
     const userId = otp.user_id;
 
-    // Hash the new password
-    const salt = await bcrypt.genSalt(10);
-    const passwordHash = await bcrypt.hash(newPassword, salt);
+    // Hash the new password (Argon2id)
+    const passwordHash = await hashPassword(newPassword);
 
     // Update password and mark token as used
     const conn = await db.getPool().getConnection();
@@ -808,9 +835,38 @@ router.post("/logout", authMiddleware, async (req, res, next) => {
     } else {
       await db.query("DELETE FROM user_sessions WHERE user_id = ?", [req.user.id]);
     }
+    await db.query("UPDATE refresh_tokens SET revoked = 1 WHERE user_id = ?", [req.user.id]).catch(() => {});
     res.json({ message: "Logged out successfully." });
   } catch (error) {
     next(error);
+  }
+});
+
+// 9. Rotating Refresh Token Route (§24.1 Sessions)
+router.post("/refresh", authLimiter, async (req, res, next) => {
+  try {
+    const rotated = await rotateRefreshToken(req.body?.refreshToken);
+    const users = await db.query(
+      "SELECT id, role, is_active, deleted_at FROM users WHERE id = ? LIMIT 1",
+      [rotated.userId],
+    );
+    if (!users.length || users[0].is_active === 0 || users[0].deleted_at !== null) {
+      return res.status(403).json({ error: "Account is inactive or suspended." });
+    }
+    const tokenJti = crypto.randomUUID();
+    const token = jwt.sign(
+      { id: users[0].id, role: users[0].role, jti: tokenJti },
+      process.env.JWT_SECRET,
+      { expiresIn: process.env.JWT_EXPIRES_IN || "7d" },
+    );
+    res.json({
+      token,
+      refreshToken: rotated.refreshToken,
+      refreshExpiresAt: rotated.expiresAt,
+    });
+  } catch (err) {
+    if (err.status) return res.status(err.status).json({ error: err.message });
+    next(err);
   }
 });
 

@@ -44,8 +44,8 @@ export async function sendOTPEmail(email, code, type = "signup") {
 
   const subject =
     type === "signup"
-      ? "Escrow — Verify Your Account"
-      : "Escrow — Reset Your Password";
+      ? "Lumbrr — Verify Your Account"
+      : "Lumbrr — Reset Your Password";
 
   const body = `
 <!DOCTYPE html>
@@ -84,7 +84,7 @@ font-weight:bold;
 letter-spacing:1px;
 ">
 
-ESCROW
+LUMBRR
 
 </td>
 </tr>
@@ -177,7 +177,7 @@ font-size:13px;
 color:#999;
 ">
 
-© ${new Date().getFullYear()} Escrow. All rights reserved.
+© ${new Date().getFullYear()} Lumbrr. All rights reserved.
 
 </td>
 
@@ -225,7 +225,7 @@ export async function sendPasswordResetLink(
     throw new Error("SMTP transporter is not configured.");
   }
 
-  const subject = "Escrow — Reset Your Password";
+  const subject = "Lumbrr — Reset Your Password";
 
   // Log in development
   if (process.env.NODE_ENV !== "production") {
@@ -272,7 +272,7 @@ font-size:28px;
 font-weight:bold;
 letter-spacing:1px;
 ">
-ESCROW
+LUMBRR
 </td>
 </tr>
 
@@ -295,7 +295,7 @@ color:#555;
 line-height:1.8;
 margin-bottom:30px;
 ">
-We received a request to reset the password for your Escrow account. Click the button below to create a new password. This link will expire in <strong>${expiryMinutes} minutes</strong>.
+We received a request to reset the password for your Lumbrr account. Click the button below to create a new password. This link will expire in <strong>${expiryMinutes} minutes</strong>.
 </p>
 
 <div style="text-align:center;margin:35px 0;">
@@ -359,7 +359,7 @@ text-align:center;
 font-size:13px;
 color:#999;
 ">
-© ${new Date().getFullYear()} Escrow. All rights reserved.
+© ${new Date().getFullYear()} Lumbrr. All rights reserved.
 </td>
 </tr>
 
@@ -392,7 +392,7 @@ export async function sendInvitationEmail(email, inviterName) {
   }
 
   const signupUrl = `${process.env.FRONTEND_URL || "http://localhost:5173"}`;
-  const subject = "You've Been Invited to Lumbrr Escrow";
+  const subject = "You've Been Invited to Lumbrr";
 
   if (process.env.NODE_ENV !== "production") {
     console.log("\n======================================");
@@ -438,7 +438,7 @@ font-size:28px;
 font-weight:bold;
 letter-spacing:1px;
 ">
-ESCROW
+LUMBRR
 </td>
 </tr>
 
@@ -461,7 +461,7 @@ color:#555;
 line-height:1.8;
 margin-bottom:30px;
 ">
-<strong>${inviterName}</strong> wants to start a secure escrow transaction with you on <strong>Lumbrr Escrow</strong> — a trusted platform for safe, milestone-based payments between clients and service providers.
+<strong>${inviterName}</strong> wants to start a milestone transaction with you on <strong>Lumbrr</strong> — a structured platform for agreements and milestone-based payments between clients and service providers.
 </p>
 
 <p
@@ -489,7 +489,7 @@ font-weight:bold;
 letter-spacing:.5px;
 "
 >
-Join Lumbrr Escrow
+Join Lumbrr
 </a>
 </div>
 

@@ -1,15 +1,16 @@
 import express from "express";
-import { getUsdToNgnRate } from "../services/exchangeRateService.js";
+import { getUsdRates } from "../services/exchangeRateService.js";
 
 const router = express.Router();
 
 router.get("/", async (req, res) => {
   try {
-    const rate = await getUsdToNgnRate();
+    const rates = await getUsdRates();
 
     res.json({
       success: true,
-      usdToNgn: rate,
+      usdToNgn: rates.NGN,
+      rates,
       lastUpdated: new Date().toISOString(),
     });
   } catch (err) {

@@ -8,6 +8,18 @@ import withdrawalService from "../services/withdrawalService.js";
 import { verifyAndActivateSubscriptionPayment } from "../services/subscriptionService.js";
 import { getUsdToNgnRate } from "../services/exchangeRateService.js";
 import { getAvailableBalance } from "../services/walletService.js";
+import {
+  ingestWebhookEvent,
+  markWebhookProcessed,
+  sendWebhookToDeadLetter,
+} from "../services/payments/webhookInboxService.js";
+import {
+  ensureLedgerAccount,
+  postDoubleEntryJournal,
+  LEDGER_ACCOUNT_TYPES,
+} from "../services/ledgerService.js";
+import { toMinorUnits } from "../core/currency.js";
+import { apiLimiter } from "../middleware/rateLimiter.js";
 
 const router = express.Router();
 
@@ -15,7 +27,7 @@ const router = express.Router();
 // PAYSTACK WEBHOOK ENDPOINT (Public — signature protected)
 // Must handle raw body signature verification
 // ======================================================
-router.post("/webhook/paystack", async (req, res) => {
+router.post("/webhook/paystack", apiLimiter, async (req, res) => {
   const signature = req.headers["x-paystack-signature"];
   const rawBody = req.rawBody || req.body;
 
@@ -34,6 +46,21 @@ router.post("/webhook/paystack", async (req, res) => {
   }
 
   const idempotencyKey = `paystack_${eventType}_${providerRef}_${eventData.id || ""}`;
+
+  // Phase 1 Webhook Inbox persistence (WH-001, WH-002 — non-blocking fallback)
+  let inboxId = null;
+  try {
+    const inboxRes = await ingestWebhookEvent({
+      provider: "paystack",
+      eventId: idempotencyKey,
+      eventType,
+      rawPayload: event,
+      signatureVerified: true,
+    });
+    if (inboxRes?.inboxId) inboxId = inboxRes.inboxId;
+  } catch (inboxErr) {
+    console.warn("[PaystackWebhook] Inbox persistence warning:", inboxErr.message);
+  }
 
   const conn = await db.getPool().getConnection();
   try {
@@ -70,10 +97,26 @@ router.post("/webhook/paystack", async (req, res) => {
           await verifyAndActivateSubscriptionPayment(providerRef, null);
         } else {
         */
+        // WH-003 / FIN-002: Always fetch the authoritative payment object from Paystack API
+        // rather than trusting the webhook payload alone, and compare amount/currency/reference.
+        const authoritativeData = await paystackService.verifyTransaction(providerRef);
+        if (
+          !authoritativeData ||
+          authoritativeData.reference !== providerRef ||
+          Number(authoritativeData.amount) !== Number(eventData.amount) ||
+          String(authoritativeData.currency || "").toUpperCase() !==
+            String(eventData.currency || authoritativeData.currency || "").toUpperCase()
+        ) {
+          throw new Error(
+            `Webhook-to-API mismatch (WH-003) for reference ${providerRef}: authoritative Paystack record does not match webhook payload.`,
+          );
+        }
+
         // Wallet-funding payment (default)
         const result = await paymentService.processSuccessfulPayment({
           reference: providerRef,
-          providerData: eventData,
+          providerData: authoritativeData,
+          authoritativeVerified: true,
           passedConn: conn,
         });
         if (result && typeof result.sendNotification === "function") {
@@ -115,6 +158,46 @@ router.post("/webhook/paystack", async (req, res) => {
     }
 
     await conn.commit();
+    if (inboxId) {
+      markWebhookProcessed(inboxId).catch((e) =>
+        console.warn("[PaystackWebhook] markWebhookProcessed warning:", e.message),
+      );
+    }
+    // Phase 1 Double-Entry Funding Journal (LED-001..LED-004 — idempotent, non-blocking)
+    if (eventType === "charge.success" && Number(eventData.amount) > 0) {
+      const currency = String(eventData.currency || "NGN").toUpperCase();
+      const amountMinor = Math.round(Number(eventData.amount));
+      Promise.all([
+        ensureLedgerAccount({
+          code: "CLIENT_FUNDING_CLEARING",
+          name: "Client Funding Clearing",
+          accountType: LEDGER_ACCOUNT_TYPES.ASSET,
+          currency,
+        }),
+        ensureLedgerAccount({
+          code: "SAFEGUARDED_CLIENT_FUNDS",
+          name: "Safeguarded Client Funds",
+          accountType: LEDGER_ACCOUNT_TYPES.LIABILITY,
+          currency,
+        }),
+      ])
+        .then(([clearingId, safeguardedId]) =>
+          postDoubleEntryJournal({
+            businessEventId: `paystack_charge_${providerRef}`,
+            idempotencyKey: `ledger_funding_${idempotencyKey}`,
+            description: `Paystack wallet funding ${providerRef}`,
+            currency,
+            moneyState: "funded",
+            entries: [
+              { accountId: clearingId, direction: "debit", amountMinor },
+              { accountId: safeguardedId, direction: "credit", amountMinor },
+            ],
+          }),
+        )
+        .catch((ledgerErr) =>
+          console.warn("[PaystackWebhook] Double-entry funding journal skipped:", ledgerErr.message),
+        );
+    }
     if (typeof postCommitCallback === "function") {
       postCommitCallback();
     }
@@ -122,6 +205,17 @@ router.post("/webhook/paystack", async (req, res) => {
   } catch (error) {
     await conn.rollback();
     console.error(`[PaystackWebhook] Processing error for ${eventType}:`, error);
+    // Send failed webhook to Phase 1 Dead-Letter Queue (WH-005)
+    sendWebhookToDeadLetter({
+      inboxId,
+      provider: "paystack",
+      eventId: idempotencyKey,
+      eventType,
+      rawPayload: event,
+      errorMessage: error.message,
+    }).catch((dlqErr) =>
+      console.warn("[PaystackWebhook] DLQ write warning:", dlqErr.message),
+    );
     // Return 200 to acknowledge webhook even on non-recoverable error so Paystack doesn't spam retries endlessly, or 500 if temporary
     return res.status(500).json({ error: error.message });
   } finally {

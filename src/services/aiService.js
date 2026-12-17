@@ -3,6 +3,7 @@ import { getUserEntitlements } from "./entitlementService.js";
 import OpenAI from "openai";
 import { getScopeItems } from "./scopeService.js";
 import { runAuditPipeline } from "./audit/auditOrchestrator.js";
+import { redactSensitiveText, detectPromptInjection } from "./ai/aiGatewayService.js";
 
 const groq = new OpenAI({
   apiKey: process.env.GROQ_API_KEY || "dummy_groq_key",
@@ -335,6 +336,16 @@ export async function generateAiScope(userId, { categoryLabel, description }) {
   }
 
   let scopeResult = null;
+  const injectionCheck = detectPromptInjection(description);
+  if (injectionCheck.blocked) {
+    const error = new Error(
+      "Project description contains disallowed instruction patterns and was blocked by AI safety filters.",
+    );
+    error.statusCode = 400;
+    error.code = "AI_PROMPT_INJECTION_BLOCKED";
+    throw error;
+  }
+  const safeDescription = redactSensitiveText(String(description || "")).redactedText;
 
   try {
     const response = await groq.chat.completions.create({
@@ -427,7 +438,7 @@ Project category:
 ${categoryLabel}
 
 Client project description:
-${description}
+${safeDescription}
           `,
         },
       ],

@@ -19,6 +19,10 @@ import bankAccountsRoutes from "./routes/bankAccounts.js";
 import withdrawalsRoutes from "./routes/withdrawals.js";
 import v1EscrowsRoutes from "./routes/v1/escrows.js";
 import apiKeysRoutes from "./routes/apiKeys.js";
+import phase1Routes from "./routes/phase1.js";
+import phase2Routes from "./routes/phase2.js";
+import phase3Routes from "./routes/phase3.js";
+import phase4Routes from "./routes/phase4.js";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const app = express();
@@ -65,10 +69,22 @@ app.use(
       );
     },
     methods: ["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"],
-    allowedHeaders: ["Content-Type", "Authorization", "x-paystack-signature"],
+    allowedHeaders: ["Content-Type", "Authorization", "x-paystack-signature", "x-mfa-code"],
     credentials: true,
   }),
 );
+
+// Security Hardening Headers (PRD §24.1 — CSP, HSTS, clickjacking, MIME sniffing)
+app.disable("x-powered-by");
+app.use((_req, res, next) => {
+  res.setHeader("X-Content-Type-Options", "nosniff");
+  res.setHeader("X-Frame-Options", "DENY");
+  res.setHeader("Referrer-Policy", "strict-origin-when-cross-origin");
+  res.setHeader("Strict-Transport-Security", "max-age=31536000; includeSubDomains");
+  res.setHeader("Permissions-Policy", "geolocation=(), microphone=(), camera=()");
+  res.setHeader("Content-Security-Policy", "default-src 'self'; frame-ancestors 'none'");
+  next();
+});
 
 // Capture raw body for HMAC signature verification (e.g. Paystack webhooks)
 app.use(
@@ -98,6 +114,12 @@ app.use("/api/withdrawals", withdrawalsRoutes);
 // B2B Developer Platform & v1 Escrow API
 app.use("/api/developer/keys", apiKeysRoutes);
 app.use("/api/v1/escrows", v1EscrowsRoutes);
+
+// Phase 1–4 Platform Core (mount more specific versioned prefixes first)
+app.use("/api/platform/v4", phase4Routes);
+app.use("/api/platform/v3", phase3Routes);
+app.use("/api/platform/v2", phase2Routes);
+app.use("/api/platform", phase1Routes);
 
 // Root check
 app.get("/", (req, res) => {

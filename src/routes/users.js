@@ -1,6 +1,9 @@
 import crypto from "crypto";
 import express from "express";
-import bcrypt from "bcryptjs";
+import {
+  hashPassword,
+  verifyPassword,
+} from "../services/security/passwordService.js";
 import db from "../config/db.js";
 import authMiddleware from "../middleware/auth.js";
 import adminOnly from "../middleware/admin.js";
@@ -476,15 +479,14 @@ router.patch("/change-password", async (req, res, next) => {
 
     const user = users[0];
 
-    // Verify current password
-    const isMatch = await bcrypt.compare(currentPassword, user.password_hash);
+    // Verify current password (Argon2id + legacy bcrypt)
+    const isMatch = await verifyPassword(currentPassword, user.password_hash);
     if (!isMatch) {
       return res.status(400).json({ error: "Incorrect current password." });
     }
 
-    // Hash new password
-    const salt = await bcrypt.genSalt(10);
-    const newHash = await bcrypt.hash(newPassword, salt);
+    // Hash new password (Argon2id)
+    const newHash = await hashPassword(newPassword);
 
     // Save new password
     await db.query("UPDATE users SET password_hash = ? WHERE id = ?", [
@@ -564,7 +566,7 @@ router.post("/2fa/disable", async (req, res, next) => {
     const users = await db.query("SELECT password_hash FROM users WHERE id = ?", [userId]);
     if (!users.length) return res.status(404).json({ error: "User not found." });
 
-    const isMatch = await bcrypt.compare(password, users[0].password_hash);
+    const isMatch = await verifyPassword(password, users[0].password_hash);
     if (!isMatch) {
       return res.status(400).json({ error: "Incorrect password." });
     }

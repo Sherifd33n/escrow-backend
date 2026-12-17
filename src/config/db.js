@@ -4,6 +4,10 @@ import path from "path";
 import { fileURLToPath } from "url";
 import dns from "dns";
 import dotenv from "dotenv";
+import { runPhase1Migrations } from "./phase1Migration.js";
+import { runPhase2Migrations } from "./phase2Migration.js";
+import { runPhase3Migrations } from "./phase3Migration.js";
+import { runPhase4Migrations } from "./phase4Migration.js";
 
 dotenv.config();
 
@@ -1455,6 +1459,18 @@ WHERE is_verified IS NULL;
   } catch (err) {
     console.error("Migration failed for B2B API tables:", err);
   }
+
+  // Phase 1 PRD tables (audit_logs, ledger, RBAC/orgs, maker-checker, agreements, settlements, reconciliation)
+  await runPhase1Migrations(conn);
+
+  // Phase 2 PRD tables (retainers, refund ops, compliance cases, comms oversight, dispute appeals, certificates, trust appeals)
+  await runPhase2Migrations(conn);
+
+  // Phase 3 PRD tables (AI gateway logs, Model B provider directory/shortlists, partial funding tranches, e-sign, meeting notes)
+  await runPhase3Migrations(conn);
+
+  // Phase 4 PRD tables (Enterprise departments/vendors/POs/SSO, hourly timesheets, global market configs)
+  await runPhase4Migrations(conn);
 }
 
 export async function query(sql, params) {

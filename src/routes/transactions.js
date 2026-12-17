@@ -31,6 +31,30 @@ import { hydrateScope, lockScope } from "../services/scopeService.js";
 import { runDisputeAnalysis } from "../services/disputeAnalysisService.js";
 import { sendInvitationEmail } from "../utils/mailer.js";
 import { parseDurationToMs } from "../services/jobs/deadlineWorker.js";
+import {
+  ensureLedgerAccount,
+  postDoubleEntryJournal,
+  LEDGER_ACCOUNT_TYPES,
+} from "../services/ledgerService.js";
+import { recordAuditLog } from "../services/security/auditLogService.js";
+import { toMinorUnits } from "../core/currency.js";
+import { convertToUsd } from "../services/exchangeRateService.js";
+import { apiLimiter } from "../middleware/rateLimiter.js";
+
+async function getActiveComplianceHold({ userId = null, transactionId = null }) {
+  try {
+    const rows = await db.query(
+      `SELECT id, case_type FROM compliance_cases
+       WHERE status = 'open'
+         AND ((user_id IS NOT NULL AND user_id = ?) OR (transaction_id IS NOT NULL AND transaction_id = ?))
+       LIMIT 1`,
+      [userId || -1, transactionId || -1],
+    );
+    return rows[0] || null;
+  } catch {
+    return null;
+  }
+}
 
 // Apply auth middleware to all routes in this router
 router.use(authMiddleware);
@@ -338,7 +362,14 @@ router.get("/", async (req, res, next) => {
 });
 
 // 2. POST / - Create a new transaction
-router.post("/", async (req, res, next) => {
+router.post("/", apiLimiter, async (req, res, next) => {
+  const activeHold = await getActiveComplianceHold({ userId: req.user.id });
+  if (activeHold) {
+    return res.status(403).json({
+      error: "New transactions are temporarily paused due to an active compliance review.",
+      code: "COMPLIANCE_HOLD_ACTIVE",
+    });
+  }
   const {
     title,
     category,
@@ -2155,6 +2186,16 @@ router.patch("/milestones/:id/status", async (req, res, next) => {
 // This is separate from milestone approval — funds only release when the client is satisfied
 // with the entire project after all milestones are approved.
 router.post("/:id/release-escrow", async (req, res, next) => {
+  const activeHold = await getActiveComplianceHold({
+    userId: req.user.id,
+    transactionId: Number(req.params.id),
+  });
+  if (activeHold) {
+    return res.status(403).json({
+      error: "Fund release is paused while an active compliance hold is open on this transaction or account.",
+      code: "COMPLIANCE_HOLD_ACTIVE",
+    });
+  }
   const userId = req.user.id;
 
   const conn = await db.getPool().getConnection();
@@ -2268,6 +2309,55 @@ router.post("/:id/release-escrow", async (req, res, next) => {
 
     await conn.commit();
 
+    // Phase 1 Double-Entry Release Journal & Hash-Chained Audit Log (non-blocking)
+    if (totalReleaseAmount > 0) {
+      const txCurrency = String(tx.currency || "USD").toUpperCase();
+      const releaseMinor = toMinorUnits(totalReleaseAmount, txCurrency);
+      Promise.all([
+        ensureLedgerAccount({
+          code: "SAFEGUARDED_CLIENT_FUNDS",
+          name: "Safeguarded Client Funds",
+          accountType: LEDGER_ACCOUNT_TYPES.LIABILITY,
+          currency: txCurrency,
+        }),
+        ensureLedgerAccount({
+          code: "PROVIDER_PAYABLE",
+          name: "Provider Settlement Payable",
+          accountType: LEDGER_ACCOUNT_TYPES.LIABILITY,
+          currency: txCurrency,
+        }),
+      ])
+        .then(([safeguardedId, payableId]) =>
+          postDoubleEntryJournal({
+            businessEventId: `tx_release_${tx.id}`,
+            idempotencyKey: `ledger_release_tx_${tx.id}`,
+            description: `Funds released for transaction #${tx.id}`,
+            currency: txCurrency,
+            transactionId: tx.id,
+            moneyState: "released",
+            createdBy: userId,
+            entries: [
+              { accountId: safeguardedId, direction: "debit", amountMinor: releaseMinor },
+              { accountId: payableId, direction: "credit", amountMinor: releaseMinor },
+            ],
+          }),
+        )
+        .catch((e) =>
+          console.warn("[Transactions] Double-entry release journal skipped:", e.message),
+        );
+
+      recordAuditLog({
+        actorId: userId,
+        actorRole: req.user?.role || "client",
+        action: "transaction.funds_released",
+        resourceType: "transaction",
+        resourceId: String(tx.id),
+        after: { amountMinor: releaseMinor, currency: txCurrency, sellerId: tx.seller_id },
+      }).catch((e) =>
+        console.warn("[Transactions] Audit log write skipped:", e.message),
+      );
+    }
+
     // Send notifications after commit
     notify({
       userId: tx.seller_id,
@@ -2379,8 +2469,13 @@ router.post("/milestones/:id/pay", async (req, res, next) => {
       );
     }
 
-    // 5. Check buyer's wallet balance
-    const amount = parseFloat(milestone.amount);
+    // 5. Check buyer's wallet balance (convert non-USD milestone currency to USD wallet equivalent)
+    const rawMilestoneAmount = parseFloat(milestone.amount);
+    const txCurrency = String(tx.currency || "USD").toUpperCase();
+    const { usdAmount: amount, rateUsed } =
+      txCurrency === "USD"
+        ? { usdAmount: rawMilestoneAmount, rateUsed: 1 }
+        : await convertToUsd(rawMilestoneAmount, txCurrency);
 
     const { wallet, balance: newBalance } = await fundEscrow({
       conn,
@@ -2394,7 +2489,10 @@ router.post("/milestones/:id/pay", async (req, res, next) => {
       transactionId: tx.id,
       userId,
       action: "wallet_debited",
-      note: `Wallet debited by ${amount}`,
+      note:
+        txCurrency === "USD"
+          ? `Wallet debited by $${amount}`
+          : `Wallet debited by $${amount} USD (converted from ${rawMilestoneAmount} ${txCurrency} @ ${rateUsed} ${txCurrency}/USD)`,
       metadata: {
         walletId: wallet.id,
         amount,
