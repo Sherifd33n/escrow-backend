@@ -23,6 +23,7 @@ import phase1Routes from "./routes/phase1.js";
 import phase2Routes from "./routes/phase2.js";
 import phase3Routes from "./routes/phase3.js";
 import phase4Routes from "./routes/phase4.js";
+import contactRoutes from "./routes/contact.js";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const app = express();
@@ -114,6 +115,7 @@ app.use("/api/withdrawals", withdrawalsRoutes);
 // B2B Developer Platform & v1 Escrow API
 app.use("/api/developer/keys", apiKeysRoutes);
 app.use("/api/v1/escrows", v1EscrowsRoutes);
+app.use("/api/contact", contactRoutes);
 
 // Phase 1–4 Platform Core (mount more specific versioned prefixes first)
 app.use("/api/platform/v4", phase4Routes);

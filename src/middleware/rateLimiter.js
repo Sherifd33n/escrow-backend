@@ -44,3 +44,12 @@ export const apiLimiter = rateLimit({
     error: "Too many requests. Please try again later.",
   },
 });
+
+
+export const contactLimiter = rateLimit({
+  windowMs: 60 * 60 * 1000, // 1 hour
+  max: 5,                   // 5 messages per IP per hour
+  standardHeaders: true,
+  legacyHeaders: false,
+  message: { error: "Too many messages sent. Please try again later." },
+});
