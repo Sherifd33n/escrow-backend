@@ -1,6 +1,7 @@
 import express from "express";
 import db from "../config/db.js";
 import { contactLimiter } from "../middleware/rateLimiter.js";
+import { sendContactMessageEmail } from "../utils/mailer.js";
 
 const router = express.Router();
 
@@ -66,6 +67,18 @@ router.post("/", contactLimiter, async (req, res, next) => {
        VALUES (?, ?, ?, ?, ?, ?, ?)`,
       [firstName, lastName, email, topic, message, ip, userAgent],
     );
+
+    try {
+      await sendContactMessageEmail({
+        firstName,
+        lastName,
+        email,
+        topic,
+        message,
+      });
+    } catch (mailErr) {
+      console.error("[Contact] Email forwarding failed (message still saved in DB):", mailErr.message);
+    }
 
     res.status(201).json({
       message: "Thanks! Your message has been sent. We'll get back to you soon.",

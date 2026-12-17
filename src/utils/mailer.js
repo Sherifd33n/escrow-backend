@@ -557,3 +557,75 @@ color:#999;
     throw error;
   }
 }
+
+function escapeHtml(str = "") {
+  return String(str)
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;")
+    .replace(/"/g, "&quot;")
+    .replace(/'/g, "&#39;");
+}
+
+export async function sendContactMessageEmail({
+  firstName,
+  lastName,
+  email,
+  topic,
+  message,
+}) {
+  if (!transporter || !process.env.SMTP_FROM) {
+    console.warn("[Mailer] SMTP not configured; skipping contact notification email.");
+    return false;
+  }
+
+  const recipient = process.env.CONTACT_TO_EMAIL || "escrow.auth@gmail.com";
+  const safeFirst = escapeHtml(firstName);
+  const safeLast = escapeHtml(lastName);
+  const safeEmail = escapeHtml(email);
+  const safeTopic = escapeHtml(topic);
+  const safeMessage = escapeHtml(message).replace(/\n/g, "<br/>");
+
+  const subject = `Lumbrr Contact: ${topic}`;
+  const html = `
+<!DOCTYPE html>
+<html>
+<head><meta charset="UTF-8"><title>${escapeHtml(subject)}</title></head>
+<body style="margin:0;padding:40px;background:#f5f7fb;font-family:Arial,Helvetica,sans-serif;">
+  <table style="max-width:600px;margin:auto;background:#ffffff;border-radius:12px;overflow:hidden;box-shadow:0 10px 30px rgba(0,0,0,.08);">
+    <tr>
+      <td style="background:#001637;padding:24px;text-align:center;color:#ffffff;font-size:24px;font-weight:bold;letter-spacing:1px;">
+        LUMBRR CONTACT FORM
+      </td>
+    </tr>
+    <tr>
+      <td style="padding:32px;">
+        <h2 style="margin-top:0;margin-bottom:16px;color:#001637;">New Contact Inquiry</h2>
+        <p style="font-size:14px;color:#334155;margin:6px 0;"><strong>Name:</strong> ${safeFirst} ${safeLast}</p>
+        <p style="font-size:14px;color:#334155;margin:6px 0;"><strong>Email:</strong> ${safeEmail}</p>
+        <p style="font-size:14px;color:#334155;margin:6px 0;"><strong>Topic:</strong> ${safeTopic}</p>
+        <div style="margin-top:20px;padding:16px;background:#f8fafc;border:1px solid #e2e8f0;border-radius:8px;font-size:14px;color:#0f172a;line-height:1.6;">
+          ${safeMessage}
+        </div>
+      </td>
+    </tr>
+    <tr>
+      <td style="padding:18px;background:#f7f7f7;text-align:center;font-size:12px;color:#64748b;">
+        Reply directly to this email to respond to ${safeFirst} ${safeLast} (${safeEmail}).
+      </td>
+    </tr>
+  </table>
+</body>
+</html>`;
+
+  await transporter.sendMail({
+    from: process.env.SMTP_FROM,
+    to: recipient,
+    replyTo: email,
+    subject,
+    html,
+  });
+
+  console.log(`Contact message email forwarded to ${recipient}`);
+  return true;
+}

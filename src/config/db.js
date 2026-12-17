@@ -1471,6 +1471,29 @@ WHERE is_verified IS NULL;
 
   // Phase 4 PRD tables (Enterprise departments/vendors/POs/SSO, hourly timesheets, global market configs)
   await runPhase4Migrations(conn);
+
+  // Public contact form messages table
+  try {
+    await conn.query(`
+      CREATE TABLE IF NOT EXISTS \`contact_messages\` (
+        \`id\` INT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
+        \`first_name\` VARCHAR(100) NOT NULL,
+        \`last_name\` VARCHAR(100) NOT NULL,
+        \`email\` VARCHAR(254) NOT NULL,
+        \`topic\` VARCHAR(150) NOT NULL,
+        \`message\` TEXT NOT NULL,
+        \`status\` ENUM('new', 'read', 'replied', 'spam') NOT NULL DEFAULT 'new',
+        \`ip_address\` VARCHAR(64) NULL,
+        \`user_agent\` VARCHAR(255) NULL,
+        \`created_at\` TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+        INDEX \`idx_contact_status_created\` (\`status\`, \`created_at\`),
+        INDEX \`idx_contact_email\` (\`email\`)
+      ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+    `);
+    console.log("Migration: contact_messages table checked/created.");
+  } catch (err) {
+    console.error("Migration failed for contact_messages table:", err);
+  }
 }
 
 export async function query(sql, params) {
