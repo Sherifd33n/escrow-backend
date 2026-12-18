@@ -636,7 +636,7 @@ router.post("/resend-otp", otpLimiter, async (req, res, next) => {
 
     // Invalidate existing active OTPs
     await db.query(
-      'UPDATE otp_codes SET used = 1 WHERE user_id = ? AND type = "signup"',
+      "UPDATE otp_codes SET used = 1 WHERE user_id = ? AND type = 'signup'",
       [userId],
     );
 
@@ -701,7 +701,7 @@ router.post("/forgot-password", authLimiter, async (req, res, next) => {
 
     // Invalidate any existing forgot-password tokens for this user
     await db.query(
-      'UPDATE otp_codes SET used = 1 WHERE user_id = ? AND type = "forgot"',
+      "UPDATE otp_codes SET used = 1 WHERE user_id = ? AND type = 'forgot'",
       [userId],
     );
 
@@ -761,7 +761,7 @@ router.post("/reset-password", authLimiter, async (req, res, next) => {
   try {
     // Find the valid token
     const otps = await db.query(
-      'SELECT * FROM otp_codes WHERE code = ? AND type = "forgot" AND used = 0 AND expires_at > NOW() ORDER BY created_at DESC LIMIT 1',
+      "SELECT * FROM otp_codes WHERE code = ? AND type = 'forgot' AND used = 0 AND expires_at > NOW() ORDER BY created_at DESC LIMIT 1",
       [token],
     );
 
@@ -788,7 +788,7 @@ router.post("/reset-password", authLimiter, async (req, res, next) => {
       ]);
       await conn.query("DELETE FROM user_sessions WHERE user_id = ?", [userId]);
       await conn.query(
-        'UPDATE otp_codes SET used = 1 WHERE user_id = ? AND type = "forgot"',
+        "UPDATE otp_codes SET used = 1 WHERE user_id = ? AND type = 'forgot'",
         [userId],
       );
       await conn.commit();
