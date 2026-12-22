@@ -134,7 +134,7 @@ router.post("/signup", authLimiter, async (req, res, next) => {
         console.error("Failed to send signup OTP:", err);
       }
 
-      // Send OTP Sent notification
+      // Send OTP Sent notification (email already sent via sendOTPEmail above)
       notify({
         userId,
         type: NOTIFICATION_TYPE.OTP_SENT,
@@ -142,7 +142,7 @@ router.post("/signup", authLimiter, async (req, res, next) => {
           code: otpCode,
           expiry: expiryMinutes,
         },
-        email: true,
+        email: false,
         sms: true,
         push: true,
       }).catch((err) =>
@@ -242,7 +242,7 @@ router.post("/login", authLimiter, async (req, res, next) => {
           code: otpCode,
           expiry: expiryMinutes,
         },
-        email: true,
+        email: false,
         sms: true,
         push: true,
       }).catch((err) =>
@@ -380,7 +380,7 @@ router.post("/verify-2fa", otpLimiter, async (req, res, next) => {
          AND code = ?
          AND type = 'login_2fa'
          AND used = 0
-         AND expires_at > NOW()
+         AND expires_at > UTC_TIMESTAMP()
        ORDER BY created_at DESC
        LIMIT 1`,
       [userId, code],
@@ -485,7 +485,7 @@ router.post("/verify-otp", otpLimiter, async (req, res, next) => {
      WHERE user_id = ?
        AND code = ?
        AND used = 0
-       AND expires_at > NOW()
+       AND expires_at > UTC_TIMESTAMP()
      ORDER BY created_at DESC
      LIMIT 1`,
       [userId, code],
@@ -660,7 +660,7 @@ router.post("/resend-otp", otpLimiter, async (req, res, next) => {
         code: otpCode,
         expiry: expiryMinutes,
       },
-      email: true,
+      email: false,
       sms: true,
       push: true,
     }).catch((err) =>
@@ -729,7 +729,7 @@ router.post("/forgot-password", authLimiter, async (req, res, next) => {
         link: resetLink,
         expiry: expiryMinutes,
       },
-      email: true,
+      email: false,
       sms: true,
       push: true,
     }).catch((err) =>
@@ -761,7 +761,7 @@ router.post("/reset-password", authLimiter, async (req, res, next) => {
   try {
     // Find the valid token
     const otps = await db.query(
-      "SELECT * FROM otp_codes WHERE code = ? AND type = 'forgot' AND used = 0 AND expires_at > NOW() ORDER BY created_at DESC LIMIT 1",
+      "SELECT * FROM otp_codes WHERE code = ? AND type = 'forgot' AND used = 0 AND expires_at > UTC_TIMESTAMP() ORDER BY created_at DESC LIMIT 1",
       [token],
     );
 

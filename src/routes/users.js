@@ -535,7 +535,7 @@ router.post("/2fa/enable", async (req, res, next) => {
 
   try {
     const otps = await db.query(
-      `SELECT * FROM otp_codes WHERE user_id = ? AND code = ? AND type = 'login_2fa' AND used = 0 AND expires_at > NOW() ORDER BY created_at DESC LIMIT 1`,
+      `SELECT * FROM otp_codes WHERE user_id = ? AND code = ? AND type = 'login_2fa' AND used = 0 AND expires_at > UTC_TIMESTAMP() ORDER BY created_at DESC LIMIT 1`,
       [userId, code]
     );
 
